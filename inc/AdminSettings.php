@@ -97,8 +97,8 @@ class AdminSettings
                                         <option value="">-- <?php _e('Select an export from the list', WPAE_CRSCH_TD) ?> --</option>
 
                                         <?php foreach ($wpae_exports as $wpae_export): ?>
-                                            <option value="<?php echo $wpae_export->id ?>" <?php echo !empty($export['id']) && $wpae_export->id == $export['id'] ? 'selected' : '' ?>>
-                                                <?php echo "#ID:$wpae_export->id - $wpae_export->friendly_name" ?>
+                                            <option value="<?php echo esc_attr($wpae_export->id) ?>" <?php echo !empty($export['id']) && $wpae_export->id == $export['id'] ? 'selected' : '' ?>>
+                                                <?php echo esc_html("#ID:$wpae_export->id - $wpae_export->friendly_name") ?>
                                             </option>
                                         <?php endforeach ?>
                                     </select>
@@ -111,7 +111,7 @@ class AdminSettings
 
                                     <td>
                                         <label>
-                                            <input type="text" class="wpae-crsch-input regular-text js-wpae-crsch-uncheck" name="wpae_cron_scheduler_exports[<?php echo $key ?>][<?php echo $type_key ?>][next_run]" value="<?php echo !empty($export[$type_key]['next_run']) ? $export[$type_key]['next_run'] : '' ?>" required>
+                                            <input type="text" class="wpae-crsch-input regular-text js-wpae-crsch-uncheck" name="wpae_cron_scheduler_exports[<?php echo $key ?>][<?php echo $type_key ?>][next_run]" value="<?php echo esc_attr(!empty($export[$type_key]['next_run']) ? $export[$type_key]['next_run'] : '') ?>" required>
                                         </label>
 
                                         <p class="description">
@@ -134,14 +134,34 @@ class AdminSettings
                                     <td>
                                         <select class="wpae-crsch-input" id="recurrence" name="wpae_cron_scheduler_exports[<?php echo $key ?>][<?php echo $type_key ?>][recurrence]">
                                             <?php foreach (wp_get_schedules() as $schedule_key => $schedule): ?>
-                                                <option value="<?php echo $schedule_key ?>" <?php echo !empty($export[$type_key]['recurrence']) && $schedule_key == $export[$type_key]['recurrence'] ? 'selected' : '' ?>>
-                                                    <?php echo $schedule['display'] ?>
+                                                <option value="<?php echo esc_attr($schedule_key) ?>" <?php echo !empty($export[$type_key]['recurrence']) && $schedule_key == $export[$type_key]['recurrence'] ? 'selected' : '' ?>>
+                                                    <?php echo esc_html($schedule['display']) ?>
                                                 </option>
                                             <?php endforeach ?>
                                         </select>
                                     </td>
                                 </tr>
                             <?php endforeach ?>
+
+                            <tr class="wpae-crsch-bdb">
+                                <th>
+                                    <label for="triggerTimes-<?php echo $key ?>">
+                                        <?php _e('Trigger at times of day', WPAE_CRSCH_TD) ?>
+                                    </label>
+                                </th>
+
+                                <td>
+                                    <input type="text" class="wpae-crsch-input regular-text" id="triggerTimes-<?php echo $key ?>" name="wpae_cron_scheduler_exports[<?php echo $key ?>][trigger_times]" value="<?php echo esc_attr(!empty($export['trigger_times']) ? $export['trigger_times'] : '') ?>" placeholder="07:30, 11:30, 15:30, 19:30">
+
+                                    <p class="description">
+                                        <?php printf(
+                                            __('Optional. Comma separated times as %1$s in the site timezone (%2$s), also after daylight saving time changes. Runs in addition to the trigger above.', WPAE_CRSCH_TD),
+                                            '<code>HH:MM</code>',
+                                            esc_html(wp_timezone_string())
+                                        ) ?>
+                                    </p>
+                                </td>
+                            </tr>
 
                             <?php if ($is_woocommerce_active): ?>
                                 <tr>
