@@ -6,7 +6,17 @@ jQuery(function ($) {
     $(document).on('click', '.js-wpae-crsch-add-item', function (e) {
         e.preventDefault();
 
-        var itemsCount = exportsList.children().length;
+        // Next free index: the item count would collide with an existing item after one was removed,
+        // and the new item would overwrite it on save
+        var nextIndex = 0;
+
+        exportsList.find('.wpae-crsch-input[name]').each(function () {
+            var match = this.name.match(/^wpae_cron_scheduler_exports\[(\d+)\]/);
+
+            if (match) {
+                nextIndex = Math.max(nextIndex, parseInt(match[1], 10) + 1);
+            }
+        });
 
         $('.wpae-crsch-export-item:last')
             .clone()
@@ -16,7 +26,7 @@ jQuery(function ($) {
                 .removeAttr('checked')
                 .attr('name', function (index, currentvalue) {
                     if (currentvalue) {
-                        return currentvalue.replace(/[0-9]/, itemsCount);
+                        return currentvalue.replace(/^wpae_cron_scheduler_exports\[\d+\]/, 'wpae_cron_scheduler_exports[' + nextIndex + ']');
                     }
                 });
     });

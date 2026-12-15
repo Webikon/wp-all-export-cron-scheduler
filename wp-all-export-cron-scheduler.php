@@ -3,7 +3,7 @@
  * Plugin Name:       WP All Export Cron Scheduler
  * Plugin URI:        https://webikon.sk/
  * Description:       Cron scheduler for WP All Export plugin.
- * Version:           1.0.1
+ * Version:           1.1.0
  * Requires at least: 5.3
  * Requires PHP:      7.2
  * Author:            Webikon
@@ -31,7 +31,7 @@
 defined('ABSPATH') or exit;
 
 // Global constants
-define('WPAE_CRSCH_VERSION', '1.0.0');
+define('WPAE_CRSCH_VERSION', '1.1.0');
 define('WPAE_CRSCH_DIR', plugin_dir_path(__FILE__));
 define('WPAE_CRSCH_URL', plugin_dir_url(__FILE__));
 define('WPAE_CRSCH_TD', 'wp-all-export-cron-scheduler');
@@ -90,14 +90,17 @@ require_once 'inc' . DIRECTORY_SEPARATOR . 'CronJobs.php';
  * Plugin setup
  */
 add_action('init', function () {
-    // Cron jobs define/add
-    if (isset($_GET['add-wpae-cron-events'])) {
-        Webikon\WpAllExport\Scheduler\CronJobs::add();
-    }
+    // Manual add/remove of the cron events, for administrators only (anyone could open these URLs)
+    if (current_user_can('manage_options')) {
+        // Cron jobs define/add
+        if (isset($_GET['add-wpae-cron-events'])) {
+            Webikon\WpAllExport\Scheduler\CronJobs::add();
+        }
 
-    // Remove cron jobs
-    if (isset($_GET['remove-wpae-cron-events'])) {
-        Webikon\WpAllExport\Scheduler\CronJobs::remove();
+        // Remove cron jobs
+        if (isset($_GET['remove-wpae-cron-events'])) {
+            Webikon\WpAllExport\Scheduler\CronJobs::remove();
+        }
     }
 
     /**
@@ -109,7 +112,7 @@ add_action('init', function () {
         }
 
         wp_enqueue_style('wpae_crsch_admin', WPAE_CRSCH_URL . 'assets/css/wpae-crsch-admin.css', [], WPAE_CRSCH_VERSION);
-        wp_enqueue_script('wpae_crsch_admin', WPAE_CRSCH_URL . 'assets/js/wpae-crsch-admin.js', [], WPAE_CRSCH_VERSION);
+        wp_enqueue_script('wpae_crsch_admin', WPAE_CRSCH_URL . 'assets/js/wpae-crsch-admin.js', ['jquery'], WPAE_CRSCH_VERSION);
     });
 });
 
@@ -154,13 +157,25 @@ add_action('init', function () {
         });
 
         // Trigger
-        add_action($name . '_trigger', function () use ($id, $name, $cron_job_key) {
+        $trigger = function () use ($id, $cron_job_key) {
             $response = wp_remote_get(home_url("/wp-load.php?export_key=$cron_job_key&export_id=$id&action=trigger"), array('timeout' => 600));
 
             if (is_wp_error($response)) {
                 do_action('wonolog.log', $response, 300, 'HTTP');
             }
-        });
+        };
+
+        add_action($name . '_trigger', $trigger);
+
+        // Trigger at fixed times of day in the site timezone, in addition to the recurring trigger above
+        if (!empty($event['trigger_times'])) {
+            add_action($name . '_trigger_times', function () use ($event, $trigger) {
+                // Schedule the next run first, so a slow or failing export can't break the chain
+                Webikon\WpAllExport\Scheduler\CronJobs::scheduleTriggerTimes($event);
+
+                $trigger();
+            });
+        }
     }
 });
 
@@ -185,16 +200,31 @@ add_filter('cron_schedules', function ($schedules) {
  */
 add_action('add_option_wpae_cron_scheduler_exports', function ($option_name, $option_value) {
     Webikon\WpAllExport\Scheduler\CronJobs::remove();
+    // Events were cached on init with the old settings; reload them so the new ones get scheduled
+    Webikon\WpAllExport\Scheduler\CronJobs::resetEvents();
     Webikon\WpAllExport\Scheduler\CronJobs::add();
 }, 10, 2);
 
 /**
  * Define and add cron jobs after update setting "wpae_cron_scheduler_exports"
  */
-add_action('update_option_wpae_cron_scheduler_exports', function ($option_name, $old_value, $new_value) {
+add_action('update_option_wpae_cron_scheduler_exports', function ($old_value, $new_value, $option_name) {
     Webikon\WpAllExport\Scheduler\CronJobs::remove();
+    // Events were cached on init with the old settings; reload them so the new ones get scheduled
+    Webikon\WpAllExport\Scheduler\CronJobs::resetEvents();
     Webikon\WpAllExport\Scheduler\CronJobs::add();
 }, 10, 3);
+
+/**
+ * Fixed-time triggers are stored as UTC timestamps: recompute them when the site timezone changes.
+ */
+add_action('update_option_timezone_string', ['\Webikon\WpAllExport\Scheduler\CronJobs', 'rescheduleTriggerTimes']);
+add_action('update_option_gmt_offset', function () {
+    // The offset is only used when no named timezone is set
+    if (!get_option('timezone_string')) {
+        Webikon\WpAllExport\Scheduler\CronJobs::rescheduleTriggerTimes();
+    }
+});
 
 /**
  * Get exports list helper
