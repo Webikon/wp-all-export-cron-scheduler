@@ -18,17 +18,26 @@ jQuery(function ($) {
             }
         });
 
-        $('.wpae-crsch-export-item:last')
+        var newItem = $('.wpae-crsch-export-item:last')
             .clone()
-            .appendTo(exportsList)
-            .find('.wpae-crsch-input, .wpae-crsch-input > option')
-                .removeAttr('selected')
-                .removeAttr('checked')
-                .attr('name', function (index, currentvalue) {
-                    if (currentvalue) {
-                        return currentvalue.replace(/^wpae_cron_scheduler_exports\[\d+\]/, 'wpae_cron_scheduler_exports[' + nextIndex + ']');
-                    }
-                });
+            .appendTo(exportsList);
+
+        newItem.find('.wpae-crsch-input, .wpae-crsch-input > option')
+            .removeAttr('selected')
+            .removeAttr('checked')
+            .attr('name', function (index, currentvalue) {
+                if (currentvalue) {
+                    return currentvalue.replace(/^wpae_cron_scheduler_exports\[\d+\]/, 'wpae_cron_scheduler_exports[' + nextIndex + ']');
+                }
+            });
+
+        // Field IDs contain the index too: else the labels of the new item would focus the fields of the copied one
+        var withNextIndex = function (index, currentvalue) {
+            return currentvalue.replace(/^wpae-crsch-\d+-/, 'wpae-crsch-' + nextIndex + '-');
+        };
+
+        newItem.find('[id]').attr('id', withNextIndex);
+        newItem.find('label[for]').attr('for', withNextIndex);
     });
 
     // Remove export item

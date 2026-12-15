@@ -3,7 +3,7 @@
  * Plugin Name:       WP All Export Cron Scheduler
  * Plugin URI:        https://webikon.sk/
  * Description:       Cron scheduler for WP All Export plugin.
- * Version:           1.1.0
+ * Version:           1.2.0
  * Requires at least: 5.3
  * Requires PHP:      7.2
  * Author:            Webikon
@@ -31,7 +31,7 @@
 defined('ABSPATH') or exit;
 
 // Global constants
-define('WPAE_CRSCH_VERSION', '1.1.0');
+define('WPAE_CRSCH_VERSION', '1.2.0');
 define('WPAE_CRSCH_DIR', plugin_dir_path(__FILE__));
 define('WPAE_CRSCH_URL', plugin_dir_url(__FILE__));
 define('WPAE_CRSCH_TD', 'wp-all-export-cron-scheduler');
@@ -52,8 +52,12 @@ register_activation_hook(__FILE__, function () {
         );
     }
 
-    // Add cron jobs
-    Webikon\WpAllExport\Scheduler\CronJobs::add();
+    // Move events left under the old hook names first (the plugin wasn't loaded on init of this request); if that
+    // fails, a later request retries and the monitor adds what's missing
+    if (Webikon\WpAllExport\Scheduler\CronJobs::upgrade()) {
+        // Add cron jobs
+        Webikon\WpAllExport\Scheduler\CronJobs::add();
+    }
 
     // Register uninstall hook
     register_uninstall_hook(__FILE__, 'wpae_crsch_uninstall_hook');
@@ -63,28 +67,40 @@ register_activation_hook(__FILE__, function () {
  * Deactivation hook.
  */
 register_deactivation_hook(__FILE__, function () {
-    if (Webikon\WpAllExport\Scheduler\CronJobs::getEvents()) {
-        Webikon\WpAllExport\Scheduler\CronJobs::remove();
-    }
+    // All export events, also when WP All Export is already deactivated or an export was removed from the settings
+    Webikon\WpAllExport\Scheduler\CronJobs::removeAll();
 
-    wp_clear_scheduled_hook('wpaecrsch_monitor_cron_jobs');
+    // All variants, also the monitor event of version 1 without arguments
+    wp_unschedule_hook(Webikon\WpAllExport\Scheduler\CronJobs::MONITOR_HOOK);
+
+    // Check the hook names again after a reactivation, in case an older version ran in between
+    delete_option(Webikon\WpAllExport\Scheduler\CronJobs::STATE_OPTION);
 });
 
 /**
  * Uninstall plugin.
  */
 function wpae_crsch_uninstall_hook() {
-    if (Webikon\WpAllExport\Scheduler\CronJobs::getEvents()) {
-        Webikon\WpAllExport\Scheduler\CronJobs::remove();
-    }
+    Webikon\WpAllExport\Scheduler\CronJobs::removeAll();
+
+    // All variants, also the monitor event of version 1 without arguments
+    wp_unschedule_hook(Webikon\WpAllExport\Scheduler\CronJobs::MONITOR_HOOK);
 
     delete_option('wpae_cron_scheduler_exports');
+    delete_option(Webikon\WpAllExport\Scheduler\CronJobs::STATE_OPTION);
 }
 
 // Includes
 require_once 'inc' . DIRECTORY_SEPARATOR . 'AdminSettings.php';
 require_once 'inc' . DIRECTORY_SEPARATOR . 'WPAE.php';
 require_once 'inc' . DIRECTORY_SEPARATOR . 'CronJobs.php';
+
+/**
+ * Load translations, before anything below translates a string on init.
+ */
+add_action('init', function () {
+    load_plugin_textdomain(WPAE_CRSCH_TD, false, dirname(plugin_basename(__FILE__)) . '/languages');
+}, 0);
 
 /**
  * Plugin setup
@@ -118,66 +134,18 @@ add_action('init', function () {
 
 /**
  * Define cron jobs for automated exports.
+ *
+ * On every request, not only in wp-cron.php or WP-CLI: with ALTERNATE_WP_CRON, WP-Cron runs inside regular requests,
+ * and before WordPress 5.7 it does so on init priority 10, hence priority 0. The hook names are derived from the
+ * export IDs in the autoloaded settings, so this needs no database query.
  */
 add_action('init', function () {
-    if (!($cron_events = Webikon\WpAllExport\Scheduler\CronJobs::getEvents())) {
-        return;
+    // Move events from the old name-based hooks to the ID-based ones. Until that has worked (e.g. the database
+    // refused the write), no export callbacks: the events may still be under their old names.
+    if (Webikon\WpAllExport\Scheduler\CronJobs::upgrade()) {
+        Webikon\WpAllExport\Scheduler\CronJobs::registerHooks();
     }
-
-    // Add monitoring cron job
-    if (!wp_next_scheduled('wpaecrsch_monitor_cron_jobs')) {
-        wp_schedule_event(time(), 'hourly', 'wpaecrsch_monitor_cron_jobs');
-    }
-
-    // Get cron jobs key from WP All Export
-    $cron_job_key = PMXE_Plugin::getInstance()->getOption('cron_job_key');
-
-    foreach ($cron_events as $id => $event) {
-        $name = $event['name'];
-
-        // Processing
-        add_action($name . '_processing', function () use ($id, $name, $cron_job_key) {
-            global $wpdb;
-        
-            // If there's nothing waiting to be processed, there's no point in bootstrapping the entire WordPress environment via wp-load.php.
-            $state = $wpdb->get_row($wpdb->prepare(
-                "SELECT triggered, processing, executing FROM {$wpdb->prefix}pmxe_exports WHERE id = %d",
-                $id
-            ));
-        
-            if (!$state || (!$state->triggered && !$state->processing && !$state->executing)) {
-                return;
-            }
-        
-            $response = wp_remote_get(home_url("/wp-load.php?export_key=$cron_job_key&export_id=$id&action=processing"), array('timeout' => 600));
-        
-            if (is_wp_error($response)) {
-                do_action('wonolog.log', $response, 300, 'HTTP');
-            }
-        });
-
-        // Trigger
-        $trigger = function () use ($id, $cron_job_key) {
-            $response = wp_remote_get(home_url("/wp-load.php?export_key=$cron_job_key&export_id=$id&action=trigger"), array('timeout' => 600));
-
-            if (is_wp_error($response)) {
-                do_action('wonolog.log', $response, 300, 'HTTP');
-            }
-        };
-
-        add_action($name . '_trigger', $trigger);
-
-        // Trigger at fixed times of day in the site timezone, in addition to the recurring trigger above
-        if (!empty($event['trigger_times'])) {
-            add_action($name . '_trigger_times', function () use ($event, $trigger) {
-                // Schedule the next run first, so a slow or failing export can't break the chain
-                Webikon\WpAllExport\Scheduler\CronJobs::scheduleTriggerTimes($event);
-
-                $trigger();
-            });
-        }
-    }
-});
+}, 0);
 
 /**
  * Add more cron schedules.
@@ -209,7 +177,8 @@ add_action('add_option_wpae_cron_scheduler_exports', function ($option_name, $op
  * Define and add cron jobs after update setting "wpae_cron_scheduler_exports"
  */
 add_action('update_option_wpae_cron_scheduler_exports', function ($old_value, $new_value, $option_name) {
-    Webikon\WpAllExport\Scheduler\CronJobs::remove();
+    // Remove the events of the previous settings, including exports that are no longer in them
+    Webikon\WpAllExport\Scheduler\CronJobs::remove(Webikon\WpAllExport\Scheduler\CronJobs::buildEvents($old_value));
     // Events were cached on init with the old settings; reload them so the new ones get scheduled
     Webikon\WpAllExport\Scheduler\CronJobs::resetEvents();
     Webikon\WpAllExport\Scheduler\CronJobs::add();
@@ -237,4 +206,4 @@ function wpae_crsch_get_exports_list()
 }
 
 // Hook the monitoring function
-add_action('wpaecrsch_monitor_cron_jobs', ['\Webikon\WpAllExport\Scheduler\CronJobs', 'monitorCronJobs']);
+add_action(Webikon\WpAllExport\Scheduler\CronJobs::MONITOR_HOOK, ['\Webikon\WpAllExport\Scheduler\CronJobs', 'monitorCronJobs']);

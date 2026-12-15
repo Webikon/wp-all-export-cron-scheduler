@@ -6,7 +6,7 @@
     border: 1px solid #bbb;
 }
 
-.wpae-crsch-export-item #delete-link {
+.wpae-crsch-export-item .wpae-crsch-delete-link {
     position: absolute;
     top: 0;
     right: 0.75rem;
