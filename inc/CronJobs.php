@@ -74,39 +74,51 @@ class CronJobs
             return;
         }
 
-        $processing_hook = $event['name'] . '_processing';
-        $trigger_hook = $event['name'] . '_trigger';
+        // Check and schedule the processing and the trigger job
+        foreach (['processing', 'trigger'] as $type) {
+            $hook = $event['name'] . '_' . $type;
 
-        // Check and schedule processing job
-        if (!wp_next_scheduled($processing_hook)) {
-            $processing_time = self::firstRunInFuture(
-                strtotime($event['processing']['next_run']),
-                $event['processing']['recurrence']
-            );
+            if (wp_next_scheduled($hook)) {
+                continue;
+            }
 
-            wp_schedule_event(
-                $processing_time,
-                $event['processing']['recurrence'],
-                $processing_hook
-            );
-        }
+            $next_run = isset($event[$type]['next_run']) ? trim((string) $event[$type]['next_run']) : '';
+            $recurrence = isset($event[$type]['recurrence']) ? (string) $event[$type]['recurrence'] : '';
+            $timestamp = self::parseNextRun($next_run);
 
-        // Check and schedule trigger job
-        if (!wp_next_scheduled($trigger_hook)) {
-            $trigger_time = self::firstRunInFuture(
-                strtotime($event['trigger']['next_run']),
-                $event['trigger']['recurrence']
-            );
+            // Not "now" instead: the export would run right away, on every settings save and every hour (monitor)
+            if ($timestamp === false) {
+                do_action('wonolog.log', new \WP_Error(
+                    'wpaecrsch_invalid_next_run',
+                    sprintf('"Next run" of the %s of export #%d can\'t be read, so it isn\'t scheduled', $type, $event['id']),
+                    [
+                        'export_id' => (int) $event['id'],
+                        'event' => $type,
+                        'next_run' => $next_run,
+                    ]
+                ), 300, 'DEBUG');
 
-            wp_schedule_event(
-                $trigger_time,
-                $event['trigger']['recurrence'],
-                $trigger_hook
-            );
+                continue;
+            }
+
+            wp_schedule_event(self::firstRunInFuture($timestamp, $recurrence), $recurrence, $hook);
         }
 
         // Check and schedule the next trigger at a fixed time of day
         self::scheduleTriggerTimes($event);
+    }
+
+    /**
+     * The time of a "Next run" setting, as the scheduler reads it.
+     *
+     * @param string $next_run
+     * @return int|false False if it can't be read.
+     */
+    public static function parseNextRun($next_run)
+    {
+        $next_run = trim((string) $next_run);
+
+        return $next_run === '' ? false : strtotime($next_run);
     }
 
     /**
@@ -115,17 +127,13 @@ class CronJobs
      * Without this, an event whose time of day has already passed today would be scheduled in the past
      * and WP-Cron would run it immediately, e.g. every export at once right after saving the settings.
      *
-     * @param int|false $timestamp
+     * @param int $timestamp
      * @param string $recurrence
      * @return int
      */
     private static function firstRunInFuture($timestamp, $recurrence)
     {
         $now = time();
-
-        if ($timestamp === false) {
-            return $now;
-        }
 
         if ($timestamp >= $now) {
             return $timestamp;
@@ -858,6 +866,7 @@ class CronJobs
         $code = (int) wp_remote_retrieve_response_code($response);
 
         if ($code >= 200 && $code < 300) {
+            self::logRefusal($id, $action, wp_remote_retrieve_body($response), (string) $cron_job_key);
             return;
         }
 
@@ -876,6 +885,57 @@ class CronJobs
                 'export_id' => (int) $id,
                 'action' => $action,
                 'status' => $code,
+            ]
+        ), 300, 'HTTP');
+    }
+
+    /**
+     * Log a cron request that WP All Export refused or skipped.
+     *
+     * It answers those with HTTP 200 and a JSON status of its own, e.g. 403 and "Export #5 already triggered.
+     * Request skipped." when the previous run hasn't finished. Other answers (no JSON, a 2xx status) aren't logged.
+     *
+     * @param int $id Export ID
+     * @param string $action "trigger" or "processing"
+     * @param string $body Response body
+     * @param string $cron_job_key
+     */
+    private static function logRefusal($id, $action, $body, $cron_job_key)
+    {
+        $data = json_decode((string) $body, true);
+
+        if (!is_array($data) || !isset($data['status']) || !is_numeric($data['status'])) {
+            return;
+        }
+
+        $status = (int) $data['status'];
+
+        if ($status >= 200 && $status < 300) {
+            return;
+        }
+
+        // WP All Export's own text, which names only the export. Left out if it contains the cron key anyway.
+        $message = isset($data['message']) && is_string($data['message'])
+            ? trim(wp_strip_all_tags(html_entity_decode($data['message'], ENT_QUOTES, 'UTF-8')))
+            : '';
+
+        if ($cron_job_key !== '' && strpos($message, $cron_job_key) !== false) {
+            $message = '';
+        }
+
+        do_action('wonolog.log', new \WP_Error(
+            'wpaecrsch_request_refused',
+            rtrim(sprintf(
+                'WP All Export refused the %s request of export #%d with status %d: %s',
+                $action,
+                $id,
+                $status,
+                mb_substr($message, 0, 200)
+            ), ': '),
+            [
+                'export_id' => (int) $id,
+                'action' => $action,
+                'status' => $status,
             ]
         ), 300, 'HTTP');
     }
