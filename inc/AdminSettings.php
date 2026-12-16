@@ -53,7 +53,9 @@ class AdminSettings
     public function registerSettings()
     {
         // Register setting
-        register_setting('wpae_crsch_settings', 'wpae_cron_scheduler_exports');
+        register_setting('wpae_crsch_settings', 'wpae_cron_scheduler_exports', [
+            'sanitize_callback' => [$this, 'checkNextRuns'],
+        ]);
 
         // Settings section
         add_settings_section(
@@ -62,6 +64,84 @@ class AdminSettings
             [$this, 'registerSettingsCallback'],
             'wpae_crsch_settings'
         );
+    }
+
+    /**
+     * Labels of the processing and trigger fields of an export.
+     *
+     * @return array<string, array{next_run: string, recurrence: string}>
+     */
+    private static function eventTypeLabels()
+    {
+        return [
+            'processing' => [
+                'next_run' => __('Processing next run', WPAE_CRSCH_TD),
+                'recurrence' => __('Processing recurrence', WPAE_CRSCH_TD),
+            ],
+            'trigger' => [
+                'next_run' => __('Trigger next run', WPAE_CRSCH_TD),
+                'recurrence' => __('Trigger recurrence', WPAE_CRSCH_TD),
+            ],
+        ];
+    }
+
+    /**
+     * Warn about "Next run" values the scheduler can't read: their events aren't scheduled. The value is saved
+     * as entered, so it can be corrected.
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    public function checkNextRuns($value)
+    {
+        // WordPress sanitizes a new option twice (update_option(), then add_option()): warn once
+        static $warned = [];
+
+        if (!is_array($value)) {
+            return $value;
+        }
+
+        $labels = self::eventTypeLabels();
+        $found = false;
+
+        foreach ($value as $export) {
+            if (!is_array($export) || empty($export['id'])) {
+                continue;
+            }
+
+            foreach ($labels as $type => $type_labels) {
+                $next_run = isset($export[$type]['next_run']) ? (string) $export[$type]['next_run'] : '';
+
+                if (CronJobs::parseNextRun($next_run) !== false) {
+                    continue;
+                }
+
+                $found = true;
+                $code = 'wpaecrsch_next_run_' . (int) $export['id'] . '_' . $type;
+
+                if (isset($warned[$code])) {
+                    continue;
+                }
+
+                $warned[$code] = true;
+
+                add_settings_error('wpae_cron_scheduler_exports', $code, sprintf(
+                    /* translators: 1: field label, e.g. "Trigger next run", 2: export ID, 3: the entered value */
+                    __('%1$s of export #%2$d can\'t be read: "%3$s". It isn\'t scheduled until you correct it.', WPAE_CRSCH_TD),
+                    esc_html($type_labels['next_run']),
+                    (int) $export['id'],
+                    esc_html($next_run)
+                ), 'warning');
+            }
+        }
+
+        // With a notice of its own, WordPress leaves out "Settings saved."
+        if ($found && !isset($warned['settings_updated'])) {
+            $warned['settings_updated'] = true;
+            add_settings_error('general', 'settings_updated', __('Settings saved.'), 'success');
+        }
+
+        return $value;
     }
 
     /**
@@ -74,16 +154,7 @@ class AdminSettings
         $wpae_exports = WPAE::getExports();
         $is_woocommerce_active = is_plugin_active('woocommerce/woocommerce.php');
 
-        $event_types = [
-            'processing' => [
-                'next_run' => __('Processing next run', WPAE_CRSCH_TD),
-                'recurrence' => __('Processing recurrence', WPAE_CRSCH_TD),
-            ],
-            'trigger' => [
-                'next_run' => __('Trigger next run', WPAE_CRSCH_TD),
-                'recurrence' => __('Trigger recurrence', WPAE_CRSCH_TD),
-            ],
-        ];
+        $event_types = self::eventTypeLabels();
         ?>
 
         <ul id="wpae-crsch-exports-list">

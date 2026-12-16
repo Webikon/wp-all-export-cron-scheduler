@@ -74,39 +74,51 @@ class CronJobs
             return;
         }
 
-        $processing_hook = $event['name'] . '_processing';
-        $trigger_hook = $event['name'] . '_trigger';
+        // Check and schedule the processing and the trigger job
+        foreach (['processing', 'trigger'] as $type) {
+            $hook = $event['name'] . '_' . $type;
 
-        // Check and schedule processing job
-        if (!wp_next_scheduled($processing_hook)) {
-            $processing_time = self::firstRunInFuture(
-                strtotime($event['processing']['next_run']),
-                $event['processing']['recurrence']
-            );
+            if (wp_next_scheduled($hook)) {
+                continue;
+            }
 
-            wp_schedule_event(
-                $processing_time,
-                $event['processing']['recurrence'],
-                $processing_hook
-            );
-        }
+            $next_run = isset($event[$type]['next_run']) ? trim((string) $event[$type]['next_run']) : '';
+            $recurrence = isset($event[$type]['recurrence']) ? (string) $event[$type]['recurrence'] : '';
+            $timestamp = self::parseNextRun($next_run);
 
-        // Check and schedule trigger job
-        if (!wp_next_scheduled($trigger_hook)) {
-            $trigger_time = self::firstRunInFuture(
-                strtotime($event['trigger']['next_run']),
-                $event['trigger']['recurrence']
-            );
+            // Not "now" instead: the export would run right away, on every settings save and every hour (monitor)
+            if ($timestamp === false) {
+                self::log(new \WP_Error(
+                    'wpaecrsch_invalid_next_run',
+                    sprintf('"Next run" of the %s of export #%d can\'t be read, so it isn\'t scheduled', $type, $event['id']),
+                    [
+                        'export_id' => (int) $event['id'],
+                        'event' => $type,
+                        'next_run' => $next_run,
+                    ]
+                ), 'DEBUG');
 
-            wp_schedule_event(
-                $trigger_time,
-                $event['trigger']['recurrence'],
-                $trigger_hook
-            );
+                continue;
+            }
+
+            wp_schedule_event(self::firstRunInFuture($timestamp, $recurrence), $recurrence, $hook);
         }
 
         // Check and schedule the next trigger at a fixed time of day
         self::scheduleTriggerTimes($event);
+    }
+
+    /**
+     * The time of a "Next run" setting, as the scheduler reads it.
+     *
+     * @param string $next_run
+     * @return int|false False if it can't be read.
+     */
+    public static function parseNextRun($next_run)
+    {
+        $next_run = trim((string) $next_run);
+
+        return $next_run === '' ? false : strtotime($next_run);
     }
 
     /**
@@ -115,17 +127,13 @@ class CronJobs
      * Without this, an event whose time of day has already passed today would be scheduled in the past
      * and WP-Cron would run it immediately, e.g. every export at once right after saving the settings.
      *
-     * @param int|false $timestamp
+     * @param int $timestamp
      * @param string $recurrence
      * @return int
      */
     private static function firstRunInFuture($timestamp, $recurrence)
     {
         $now = time();
-
-        if ($timestamp === false) {
-            return $now;
-        }
 
         if ($timestamp >= $now) {
             return $timestamp;
@@ -834,7 +842,7 @@ class CronJobs
     }
 
     /**
-     * Call the cron URL of WP All Export and log failures with Wonolog.
+     * Call the cron URL of WP All Export and log failures.
      *
      * @param int $id Export ID
      * @param string $action "trigger" or "processing"
@@ -851,18 +859,26 @@ class CronJobs
         $response = wp_remote_get(home_url("/wp-load.php?export_key=$cron_job_key&export_id=$id&action=$action"), array('timeout' => 600));
 
         if (is_wp_error($response)) {
-            do_action('wonolog.log', $response, 300, 'HTTP');
+            // The error of the HTTP API names neither the export nor the action, so it's logged as part of ours
+            list($description, $details) = self::describeTransportError($response);
+
+            self::log(new \WP_Error(
+                'wpaecrsch_http_error',
+                rtrim(sprintf('WP All Export %s request of export #%d failed: %s', $action, $id, $description), ': '),
+                array_merge(['export_id' => (int) $id, 'action' => $action], $details)
+            ), 'HTTP');
             return;
         }
 
         $code = (int) wp_remote_retrieve_response_code($response);
 
         if ($code >= 200 && $code < 300) {
+            self::logRefusal($id, $action, wp_remote_retrieve_body($response), (string) $cron_job_key);
             return;
         }
 
         // Neither the URL nor the response is logged: they contain or may repeat the cron key, in any encoding
-        do_action('wonolog.log', new \WP_Error(
+        self::log(new \WP_Error(
             'wpaecrsch_http_status',
             sprintf(
                 'WP All Export %s request of export #%d returned HTTP %d %s',
@@ -877,7 +893,141 @@ class CronJobs
                 'action' => $action,
                 'status' => $code,
             ]
-        ), 300, 'HTTP');
+        ), 'HTTP');
+    }
+
+    /**
+     * Log a cron request that WP All Export refused or skipped.
+     *
+     * It answers those with HTTP 200 and a JSON status of its own, e.g. 403 and "Export #5 already triggered.
+     * Request skipped." when the previous run hasn't finished. Other answers (no JSON, a 2xx status) aren't logged.
+     *
+     * @param int $id Export ID
+     * @param string $action "trigger" or "processing"
+     * @param string $body Response body
+     * @param string $cron_job_key
+     */
+    private static function logRefusal($id, $action, $body, $cron_job_key)
+    {
+        $data = json_decode((string) $body, true);
+
+        if (!is_array($data) || !isset($data['status']) || !is_numeric($data['status'])) {
+            return;
+        }
+
+        $status = (int) $data['status'];
+
+        if ($status >= 200 && $status < 300) {
+            return;
+        }
+
+        // WP All Export's own text, which names only the export. Left out if it contains the cron key anyway.
+        $message = isset($data['message']) && is_string($data['message'])
+            ? trim(wp_strip_all_tags(html_entity_decode($data['message'], ENT_QUOTES, 'UTF-8')))
+            : '';
+
+        if ($cron_job_key !== '' && strpos($message, $cron_job_key) !== false) {
+            $message = '';
+        }
+
+        self::log(new \WP_Error(
+            'wpaecrsch_request_refused',
+            rtrim(sprintf(
+                'WP All Export refused the %s request of export #%d with status %d: %s',
+                $action,
+                $id,
+                $status,
+                mb_substr($message, 0, 200)
+            ), ': '),
+            [
+                'export_id' => (int) $id,
+                'action' => $action,
+                'status' => $status,
+            ]
+        ), 'HTTP');
+    }
+
+    /**
+     * Log a warning with Wonolog, or with error_log() when nothing listens to the wonolog.log action (Wonolog
+     * isn't installed, isn't set up or is disabled).
+     *
+     * @param \WP_Error $error Message, with the context as error data
+     * @param string $channel Wonolog channel, e.g. "HTTP"
+     */
+    private static function log(\WP_Error $error, $channel)
+    {
+        if (has_action('wonolog.log')) {
+            do_action('wonolog.log', $error, 300, $channel);
+            return;
+        }
+
+        $context = $error->get_error_data();
+        $context = is_array($context) && $context ? wp_json_encode($context, JSON_UNESCAPED_SLASHES) : '';
+
+        error_log(rtrim(sprintf(
+            'WPAE Cron Scheduler %s.WARNING: %s %s',
+            $channel,
+            self::oneLine($error->get_error_message()),
+            is_string($context) ? $context : ''
+        )));
+    }
+
+    /**
+     * Replace line breaks and other control characters with spaces, so a log entry can't span lines that look
+     * like entries of their own.
+     *
+     * @param string $text
+     * @return string
+     */
+    private static function oneLine($text)
+    {
+        // Byte by byte, so it also works for text that isn't valid UTF-8: C0 controls and DEL, and the UTF-8
+        // sequences of the C1 controls (with NEL) and of the line and paragraph separators U+2028 and U+2029
+        return preg_replace('/(?:[\x00-\x1F\x7F]|\xC2[\x80-\x9F]|\xE2\x80[\xA8\xA9])+/', ' ', (string) $text);
+    }
+
+    /**
+     * Describe an error of the HTTP API with known values only, e.g. "cURL error 28 (timed out)".
+     *
+     * Neither its text nor an unknown code is logged: a transport or a pre_http_request filter could put anything
+     * into them, the cron URL and key included, in any encoding.
+     *
+     * @param \WP_Error $error
+     * @return array Description, and details for the log context
+     */
+    private static function describeTransportError(\WP_Error $error)
+    {
+        $code = $error->get_error_code();
+        $details = ['error' => in_array($code, ['http_request_failed', 'http_request_not_executed'], true) ? $code : 'other'];
+
+        // WP_HTTP_BLOCK_EXTERNAL or a filter
+        if ($code === 'http_request_not_executed') {
+            return ['blocked by WordPress', $details];
+        }
+
+        // "cURL error 28: Operation timed out after …" from the cURL transport of WordPress
+        if ($code !== 'http_request_failed' || !preg_match('/^cURL error (\d{1,3}):/', (string) $error->get_error_message(), $matches)) {
+            return ['', $details];
+        }
+
+        $curl_error = (int) $matches[1];
+        $details['curl_error'] = $curl_error;
+
+        $names = [
+            6 => 'could not resolve host',
+            7 => 'could not connect',
+            28 => 'timed out',
+            35 => 'TLS handshake failed',
+            47 => 'too many redirects',
+            52 => 'empty reply',
+            56 => 'connection broken while receiving',
+            60 => 'TLS certificate not trusted',
+        ];
+
+        return [
+            isset($names[$curl_error]) ? sprintf('cURL error %d (%s)', $curl_error, $names[$curl_error]) : sprintf('cURL error %d', $curl_error),
+            $details,
+        ];
     }
 
     /**

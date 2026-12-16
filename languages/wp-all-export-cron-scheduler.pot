@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-15T14:50:24+00:00\n"
+"POT-Creation-Date: 2026-12-15T15:39:00+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.11.0\n"
 
@@ -40,64 +40,70 @@ msgstr ""
 msgid "WPAE Cron Scheduler"
 msgstr ""
 
-#: inc/AdminSettings.php:61
+#: inc/AdminSettings.php:63
 msgid "Exports list"
 msgstr ""
 
-#: inc/AdminSettings.php:79
+#: inc/AdminSettings.php:78
 msgid "Processing next run"
 msgstr ""
 
-#: inc/AdminSettings.php:80
+#: inc/AdminSettings.php:79
 msgid "Processing recurrence"
 msgstr ""
 
-#: inc/AdminSettings.php:83
+#: inc/AdminSettings.php:82
 msgid "Trigger next run"
 msgstr ""
 
-#: inc/AdminSettings.php:84
+#: inc/AdminSettings.php:83
 msgid "Trigger recurrence"
 msgstr ""
 
-#: inc/AdminSettings.php:97
+#. translators: 1: field label, e.g. "Trigger next run", 2: export ID, 3: the entered value
+#: inc/AdminSettings.php:130
+msgid "%1$s of export #%2$d can't be read: \"%3$s\". It isn't scheduled until you correct it."
+msgstr ""
+
+
+#: inc/AdminSettings.php:168
 msgid "Export"
 msgstr ""
 
-#: inc/AdminSettings.php:103
+#: inc/AdminSettings.php:174
 msgid "Select an export from the list"
 msgstr ""
 
 #. translators: 1: date format, 2: link to the strtotime() documentation
-#: inc/AdminSettings.php:126
+#: inc/AdminSettings.php:197
 msgid "Format: %1$s or anything accepted by %2$s"
 msgstr ""
 
-#: inc/AdminSettings.php:156
+#: inc/AdminSettings.php:227
 msgid "Trigger at times of day"
 msgstr ""
 
 #. translators: 1: time format, 2: site timezone
-#: inc/AdminSettings.php:166
+#: inc/AdminSettings.php:237
 msgid "Optional. Comma separated times as %1$s in the site timezone (%2$s), also after daylight saving time changes. Runs in addition to the trigger above."
 msgstr ""
 
-#: inc/AdminSettings.php:180
+#: inc/AdminSettings.php:251
 msgid "Check if this is WooCommerce products export"
 msgstr ""
 
-#: inc/AdminSettings.php:191
+#: inc/AdminSettings.php:262
 msgid "Remove"
 msgstr ""
 
-#: inc/AdminSettings.php:200
+#: inc/AdminSettings.php:271
 msgid "Add export"
 msgstr ""
 
-#: wp-all-export-cron-scheduler.php:149
+#: wp-all-export-cron-scheduler.php:156
 msgid "Every 5 minutes"
 msgstr ""
 
-#: wp-all-export-cron-scheduler.php:153
+#: wp-all-export-cron-scheduler.php:160
 msgid "Every 15 minutes"
 msgstr ""
