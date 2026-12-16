@@ -75,8 +75,14 @@ class AdminSettings
         $is_woocommerce_active = is_plugin_active('woocommerce/woocommerce.php');
 
         $event_types = [
-            'processing' => 'Processing',
-            'trigger' => 'Trigger'
+            'processing' => [
+                'next_run' => __('Processing next run', WPAE_CRSCH_TD),
+                'recurrence' => __('Processing recurrence', WPAE_CRSCH_TD),
+            ],
+            'trigger' => [
+                'next_run' => __('Trigger next run', WPAE_CRSCH_TD),
+                'recurrence' => __('Trigger recurrence', WPAE_CRSCH_TD),
+            ],
         ];
         ?>
 
@@ -87,13 +93,13 @@ class AdminSettings
                         <tbody>
                             <tr class="wpae-crsch-bdb">
                                 <th>
-                                    <label for="exportId">
+                                    <label for="wpae-crsch-<?php echo $key ?>-export">
                                         <?php _e('Export', WPAE_CRSCH_TD) ?>
                                     </label>
                                 </th>
 
                                 <td>
-                                    <select class="wpae-crsch-input" id="exportId" name="wpae_cron_scheduler_exports[<?php echo $key ?>][id]" required>
+                                    <select class="wpae-crsch-input" id="wpae-crsch-<?php echo $key ?>-export" name="wpae_cron_scheduler_exports[<?php echo $key ?>][id]" required>
                                         <option value="">-- <?php _e('Select an export from the list', WPAE_CRSCH_TD) ?> --</option>
 
                                         <?php foreach ($wpae_exports as $wpae_export): ?>
@@ -105,9 +111,9 @@ class AdminSettings
                                 </td>
                             </tr>
 
-                            <?php foreach ($event_types as $type_key => $type_name): ?>
+                            <?php foreach ($event_types as $type_key => $type_labels): ?>
                                 <tr>
-                                    <th><?php echo $type_name ?> <?php _e('Next run', WPAE_CRSCH_TD) ?></th>
+                                    <th><?php echo esc_html($type_labels['next_run']) ?></th>
 
                                     <td>
                                         <label>
@@ -116,6 +122,7 @@ class AdminSettings
 
                                         <p class="description">
                                             <?php printf(
+                                                /* translators: 1: date format, 2: link to the strtotime() documentation */
                                                 __('Format: %1$s or anything accepted by %2$s', WPAE_CRSCH_TD),
                                                 '<code>YYYY-MM-DD HH:MM:SS</code>',
                                                 '<a href="https://www.php.net/manual/function.strtotime.php" target="_blank"><code>strtotime()</code></a>'
@@ -126,13 +133,13 @@ class AdminSettings
 
                                 <tr class="wpae-crsch-bdb">
                                     <th>
-                                        <label for="recurrence">
-                                            <?php echo $type_name ?> <?php _e('Recurrence', WPAE_CRSCH_TD) ?>
+                                        <label for="wpae-crsch-<?php echo $key ?>-<?php echo $type_key ?>-recurrence">
+                                            <?php echo esc_html($type_labels['recurrence']) ?>
                                         </label>
                                     </th>
 
                                     <td>
-                                        <select class="wpae-crsch-input" id="recurrence" name="wpae_cron_scheduler_exports[<?php echo $key ?>][<?php echo $type_key ?>][recurrence]">
+                                        <select class="wpae-crsch-input" id="wpae-crsch-<?php echo $key ?>-<?php echo $type_key ?>-recurrence" name="wpae_cron_scheduler_exports[<?php echo $key ?>][<?php echo $type_key ?>][recurrence]">
                                             <?php foreach (wp_get_schedules() as $schedule_key => $schedule): ?>
                                                 <option value="<?php echo esc_attr($schedule_key) ?>" <?php echo !empty($export[$type_key]['recurrence']) && $schedule_key == $export[$type_key]['recurrence'] ? 'selected' : '' ?>>
                                                     <?php echo esc_html($schedule['display']) ?>
@@ -145,16 +152,17 @@ class AdminSettings
 
                             <tr class="wpae-crsch-bdb">
                                 <th>
-                                    <label for="triggerTimes-<?php echo $key ?>">
+                                    <label for="wpae-crsch-<?php echo $key ?>-trigger-times">
                                         <?php _e('Trigger at times of day', WPAE_CRSCH_TD) ?>
                                     </label>
                                 </th>
 
                                 <td>
-                                    <input type="text" class="wpae-crsch-input regular-text" id="triggerTimes-<?php echo $key ?>" name="wpae_cron_scheduler_exports[<?php echo $key ?>][trigger_times]" value="<?php echo esc_attr(!empty($export['trigger_times']) ? $export['trigger_times'] : '') ?>" placeholder="07:30, 11:30, 15:30, 19:30">
+                                    <input type="text" class="wpae-crsch-input regular-text" id="wpae-crsch-<?php echo $key ?>-trigger-times" name="wpae_cron_scheduler_exports[<?php echo $key ?>][trigger_times]" value="<?php echo esc_attr(!empty($export['trigger_times']) ? $export['trigger_times'] : '') ?>" placeholder="07:30, 11:30, 15:30, 19:30">
 
                                     <p class="description">
                                         <?php printf(
+                                            /* translators: 1: time format, 2: site timezone */
                                             __('Optional. Comma separated times as %1$s in the site timezone (%2$s), also after daylight saving time changes. Runs in addition to the trigger above.', WPAE_CRSCH_TD),
                                             '<code>HH:MM</code>',
                                             esc_html(wp_timezone_string())
@@ -178,7 +186,7 @@ class AdminSettings
                         </tbody>
                     </table>
 
-                    <span id="delete-link">
+                    <span class="wpae-crsch-delete-link">
                         <a href="#" class="delete js-wpae-crsch-remove-item">
                             <?php _e('Remove', WPAE_CRSCH_TD) ?>
                         </a>

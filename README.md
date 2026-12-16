@@ -15,8 +15,29 @@ Asana brief: https://app.asana.com/0/341576714325118/1158502185544681
 
 Besides the recurring trigger, each export can be triggered at fixed times of day, e.g. `07:30, 11:30, 15:30, 19:30`.
 The times are in the site timezone (Settings > General) and stay the same after daylight saving time changes.
-Each run schedules the next one as a single WP-Cron event (`<prefix><export_name>_trigger_times`); the hourly monitor reschedules it if it goes missing.
+Each run schedules the next one as a single WP-Cron event (`wpaecrsch_export_<id>_trigger_times`); the hourly monitor reschedules it if it goes missing.
 Processing of the triggered export is done by the export's processing event, as usual.
+
+## Cron events
+
+Each export has these WP-Cron events, named by the export ID:
+
+- `wpaecrsch_export_<id>_processing`: lets WP All Export process the next batch, if the export has anything pending,
+- `wpaecrsch_export_<id>_trigger`: starts the export at its recurrence,
+- `wpaecrsch_export_<id>_trigger_times`: starts the export at the next of its fixed times of day, if set.
+
+`wpaecrsch_monitor_cron_jobs` re-adds missing events every hour. Since version 1.2.0 it has the argument `2`, which
+is written together with the moved events below and marks that the move was saved.
+
+Their callbacks are registered on every request (`init`, priority 0), so they are there wherever WP-Cron runs:
+`wp-cron.php`, `wp cron event run`, `ALTERNATE_WP_CRON` and "Run now" in WP Crontrol. This needs no database query.
+
+Up to version 1.1.0 the events were named by the export name (`wpaecrsch_<export_name>_trigger`), so renaming an export
+orphaned its events and exports with the same name shared them. Version 1.2.0 moves the events to the ID-based names
+on the first request after the update, at the same times and recurrences, so no export runs earlier than planned. Events left
+behind by earlier renames or removed exports are deleted. For one day afterwards, events that reappear under the old
+names are moved again; a copy of the cron array from before the update, saved back by a cron run that started earlier,
+is migrated again as a whole. Until the move has been saved, no export callbacks are registered.
 
 ## Data format
 
@@ -34,4 +55,5 @@ array(
 
 ## Logging
 
-Any errors that occur during HTTP calls are logged using Wonolog library.
+Failed calls of the WP All Export cron URLs are logged with the `wonolog.log` action (Wonolog library), level warning,
+channel `HTTP`: connection errors and responses with a status other than 2xx. The cron key is not logged.
