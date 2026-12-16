@@ -61,6 +61,17 @@ array(
 Failed calls of the WP All Export cron URLs are logged with the `wonolog.log` action (Wonolog library), level warning,
 channel `HTTP`: connection errors, responses with a status other than 2xx, and requests WP All Export refuses or skips
 (HTTP 200 with a JSON `status` other than 2xx, e.g. "Request skipped" while the previous run hasn't finished). The cron
-key is not logged.
+key is not logged. Connection errors are logged with the cURL error number (e.g. 28, timed out), not with their text,
+which could contain the URL.
 
 A "Next run" that can't be read is logged with level warning, channel `DEBUG`.
+
+Without Wonolog (nothing listens to the `wonolog.log` action), the same entries go to PHP's `error_log()`, one line
+each, for example:
+
+```
+WPAE Cron Scheduler HTTP.WARNING: WP All Export trigger request of export #5 returned HTTP 500 Internal Server Error {"export_id":5,"action":"trigger","status":500}
+```
+
+Where they end up depends on PHP's `error_log` setting: `wp-content/debug.log` when `WP_DEBUG` and `WP_DEBUG_LOG` are
+on, otherwise usually the PHP or web server error log of the hosting.
